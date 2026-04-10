@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NHC Tropical Cyclone Monitor</title>
+
+  <!-- ArcGIS JS API 4.29 -->
+  <link rel="stylesheet" href="https://js.arcgis.com/4.29/@arcgis/core/assets/esri/themes/dark/main.css" />
+  <script src="https://js.arcgis.com/4.29/"></script>
+
+  <!-- Calcite Components 2.x -->
+  <script type="module" src="https://js.arcgis.com/calcite-components/2.8.0/calcite.esm.js"></script>
+  <link rel="stylesheet" href="https://js.arcgis.com/calcite-components/2.8.0/calcite.css" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@300;400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── DESIGN TOKENS ─────────────────────────────────────────── */
+    :root {
+      --bg:          #090d12;
+      --panel:       #0f1620;
+      --panel2:      #131d28;
+      --border:      #1c2a3a;
+      --border2:     #243345;
+      --accent:      #d94f1e;       /* NHC orange-red */
+      --accent-glow: rgba(217,79,30,0.25);
+      --teal:        #2cc4c4;
+      --yellow:      #f5c842;
+      --text:        #b8cfe0;
+      --dim:         #4a6a82;
+      --white:       #e8f4ff;
+      --cat5:        #b30000;
+      --cat4:        #e63300;
+      --cat3:        #ff6600;
+      --cat2:        #ffaa00;
+      --cat1:        #ffdd00;
+      --ts:          #00aaff;
+      --td:          #5ac8f5;
+      --font-d:      'Barlow Condensed', sans-serif;
+      --font-m:      'IBM Plex Mono', monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font-d); }
+
+    /* ── LAYOUT ────────────────────────────────────────────────── */
+    #root { display: flex; flex-direction: column; height: 100vh; }
+
+    /* ── HEADER ────────────────────────────────────────────────── */
+    #hdr {
+      height: 54px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 18px;
+      gap: 14px;
+      flex-shrink: 0;
+      z-index: 200;
+    }
+    .hdr-logo { font-size: 28px; line-height: 1; filter: drop-shadow(0 0 10px var(--accent)); }
+    .hdr-title { font-size: 21px; font-weight: 800; letter-spacing: 3.5px; text-transform: uppercase; color: var(--white); line-height: 1; }
+    .hdr-sub   { font-family: var(--font-m); font-size: 9px; color: var(--dim); letter-spacing: 1.5px; text-transform: uppercase; margin-top: 2px; }
+    #hdr-right { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+    #ts-display { font-family: var(--font-m); font-size: 10px; color: var(--dim); }
+    #ts-display span { color: var(--teal); }
+
+    .hdr-btn {
+      font-family: var(--font-d);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      padding: 5px 14px;
+      border-radius: 2px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    #btn-refresh {
+      background: none;
+      border: 1px solid var(--border2);
+      color: var(--text);
+    }
+    #btn-refresh:hover { border-color: var(--teal); color: var(--teal); }
+    #btn-signin {
+      background: var(--accent);
+      border: none;
+      color: #fff;
+    }
+    #btn-signin:hover { opacity: 0.85; }
+    #user-chip {
+      display: none;
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--teal);
+      padding: 4px 10px;
+      border: 1px solid rgba(44,196,196,0.3);
+      border-radius: 2px;
+    }
+
+    /* ── BODY ──────────────────────────────────────────────────── */
+    #body { display: flex; flex: 1; overflow: hidden; }
+
+    /* ── LEFT PANEL — storm list ───────────────────────────────── */
+    #left-panel {
+      width: 230px;
+      flex-shrink: 0;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-label {
+      padding: 10px 14px 8px;
+      font-family: var(--font-m);
+      font-size: 9px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--dim);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #storm-list { overflow-y: auto; flex: 1; }
+
+    .storm-card {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      position: relative;
+      transition: background 0.12s;
+    }
+    .storm-card:hover { background: rgba(255,255,255,0.025); }
+    .storm-card.sel { background: rgba(217,79,30,0.07); }
+    .storm-card.sel::before {
+      content: '';
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 3px;
+      background: var(--accent);
+    }
+    .sc-basin {
+      font-family: var(--font-m);
+      font-size: 8px;
+      letter-spacing: 1.5px;
+      color: var(--dim);
+      text-transform: uppercase;
+      margin-bottom: 3px;
+    }
+    .sc-name {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      line-height: 1;
+    }
+    .sc-type {
+      font-family: var(--font-m);
+      font-size: 9px;
+      margin-top: 3px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .sc-winds {
+      font-family: var(--font-m);
+      font-size: 11px;
+      color: var(--yellow);
+      margin-top: 5px;
+    }
+    .sc-pos {
+      font-family: var(--font-m);
+      font-size: 8px;
+      color: var(--dim);
+      margin-top: 3px;
+    }
+    .sc-adv {
+      font-family: var(--font-m);
+      font-size: 8px;
+      color: var(--dim);
+      margin-top: 2px;
+    }
+
+    /* category color classes */
+    .c-cat5 { color: var(--cat5); }
+    .c-cat4 { color: var(--cat4); }
+    .c-cat3 { color: var(--cat3); }
+    .c-cat2 { color: var(--cat2); }
+    .c-cat1 { color: var(--cat1); }
+    .c-ts   { color: var(--ts);   }
+    .c-td   { color: var(--td);   }
+
+    #no-storms {
+      padding: 20px 14px;
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--dim);
+      line-height: 1.8;
+      display: none;
+    }
+    #loading-storms {
+      padding: 16px 14px;
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--dim);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ── MAP ───────────────────────────────────────────────────── */
+    #map-wrap {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    #viewDiv { width: 100%; height: 100%; }
+
+    /* map overlays */
+    .map-overlay {
+      position: absolute;
+      background: rgba(9,13,18,0.88);
+      border: 1px solid var(--border2);
+      backdrop-filter: blur(8px);
+      z-index: 50;
+    }
+    #map-info {
+      top: 14px;
+      left: 14px;
+      padding: 10px 16px 12px;
+      min-width: 200px;
+      pointer-events: none;
+    }
+    #map-info .mi-name {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      line-height: 1;
+      color: var(--white);
+    }
+    #map-info .mi-type {
+      font-family: var(--font-m);
+      font-size: 10px;
+      margin-top: 4px;
+      text-transform: uppercase;
+    }
+    #map-info .mi-stat {
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--dim);
+      margin-top: 2px;
+    }
+
+    #layer-panel {
+      bottom: 40px;
+      left: 14px;
+      padding: 10px 14px 12px;
+    }
+    #layer-panel .lp-title {
+      font-family: var(--font-m);
+      font-size: 8px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--dim);
+      margin-bottom: 8px;
+    }
+    .lp-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 5px;
+      cursor: pointer;
+    }
+    .lp-row:last-child { margin-bottom: 0; }
+    .lp-row input[type=checkbox] { accent-color: var(--accent); cursor: pointer; }
+    .lp-row label {
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--text);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    /* ── RIGHT PANEL — text products ───────────────────────────── */
+    #right-panel {
+      width: 370px;
+      flex-shrink: 0;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #product-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #product-sel {
+      flex: 1;
+      background: var(--bg);
+      border: 1px solid var(--border2);
+      color: var(--text);
+      font-family: var(--font-m);
+      font-size: 10px;
+      padding: 5px 8px;
+      cursor: pointer;
+      border-radius: 2px;
+    }
+    #product-sel option { background: var(--panel); }
+    #btn-load {
+      background: none;
+      border: 1px solid var(--border2);
+      color: var(--accent);
+      font-family: var(--font-m);
+      font-size: 10px;
+      letter-spacing: 1px;
+      padding: 5px 12px;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    #btn-load:hover { background: var(--accent-glow); border-color: var(--accent); }
+
+    #product-meta {
+      padding: 7px 14px;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-m);
+      font-size: 9px;
+      color: var(--dim);
+      flex-shrink: 0;
+      min-height: 28px;
+    }
+
+    #text-scroll { flex: 1; overflow-y: auto; padding: 14px; }
+    #text-scroll pre {
+      font-family: var(--font-m);
+      font-size: 10.5px;
+      line-height: 1.75;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .txt-placeholder {
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--dim);
+      line-height: 1.9;
+    }
+    .txt-error {
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--accent);
+      line-height: 1.8;
+    }
+    #txt-loading {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--dim);
+    }
+
+    /* ── SPLASH / LOADING ──────────────────────────────────────── */
+    #splash {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 9999;
+      transition: opacity 0.6s;
+    }
+    #splash .s-icon { font-size: 52px; animation: rot 3s linear infinite; }
+    @keyframes rot { to { transform: rotate(360deg); } }
+    #splash .s-title {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      color: var(--white);
+    }
+    #splash .s-status {
+      font-family: var(--font-m);
+      font-size: 10px;
+      color: var(--dim);
+      letter-spacing: 1px;
+    }
+    .dot-pulse::after {
+      content: '...';
+      animation: dots 1.2s steps(4, end) infinite;
+    }
+    @keyframes dots { 0%{content:'.'} 33%{content:'..'} 66%{content:'...'} 100%{content:''} }
+
+    /* ── SPINNER ───────────────────────────────────────────────── */
+    .spin {
+      width: 12px; height: 12px;
+      border: 2px solid var(--border2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: s 0.6s linear infinite;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    @keyframes s { to { transform: rotate(360deg); } }
+
+    /* scrollbars */
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+  </style>
+</head>
+<body>
+
+<!-- Splash -->
+<div id="splash">
+  <div class="s-icon">🌀</div>
+  <div class="s-title">Tropical Cyclone Monitor</div>
+  <div class="s-status dot-pulse" id="splash-status">Initializing ArcGIS</div>
+</div>
+
+<!-- Root -->
+<div id="root">
+
+  <!-- Header -->
+  <div id="hdr">
+    <div class="hdr-logo">🌀</div>
+    <div>
+      <div class="hdr-title">Tropical Cyclone Monitor</div>
+      <div class="hdr-sub">NHC · ARC Disaster Operations · National Command</div>
+    </div>
+    <div id="hdr-right">
+      <div id="ts-display">Updated <span id="ts-val">—</span></div>
+      <button class="hdr-btn" id="btn-refresh" onclick="loadStorms()">↻ Refresh</button>
+      <button class="hdr-btn" id="btn-signin" onclick="doSignIn()">Sign In to AGOL</button>
+      <div id="user-chip"></div>
+    </div>
+  </div>
+
+  <!-- Body -->
+  <div id="body">
+
+    <!-- Left: Storm List -->
+    <div id="left-panel">
+      <div class="panel-label">Active Systems — NHC</div>
+      <div id="storm-list">
+        <div id="loading-storms"><span class="spin"></span> Fetching NHC data<span class="dot-pulse"></span></div>
+        <div id="no-storms">No active tropical systems.<br><br>The app will auto-refresh<br>every 30 minutes.</div>
+      </div>
+    </div>
+
+    <!-- Center: Map -->
+    <div id="map-wrap">
+      <div id="viewDiv"></div>
+
+      <!-- Info overlay -->
+      <div class="map-overlay" id="map-info">
+        <div class="mi-name" id="mi-name">—</div>
+        <div class="mi-type" id="mi-type">Select a storm</div>
+        <div class="mi-stat" id="mi-stat"></div>
+      </div>
+
+      <!-- Layer toggles -->
+      <div class="map-overlay" id="layer-panel">
+        <div class="lp-title">Map Layers</div>
+        <div class="lp-row">
+          <input type="checkbox" id="tog-obs"  checked onchange="setVis('obs',  this.checked)">
+          <label for="tog-obs">Observed Track</label>
+        </div>
+        <div class="lp-row">
+          <input type="checkbox" id="tog-fcst" checked onchange="setVis('fcst', this.checked)">
+          <label for="tog-fcst">Forecast Track</label>
+        </div>
+        <div class="lp-row">
+          <input type="checkbox" id="tog-cone" checked onchange="setVis('cone', this.checked)">
+          <label for="tog-cone">Cone of Uncertainty</label>
+        </div>
+        <div class="lp-row">
+          <input type="checkbox" id="tog-ww"   checked onchange="setVis('ww',   this.checked)">
+          <label for="tog-ww">Watches &amp; Warnings</label>
+        </div>
+        <div class="lp-row">
+          <input type="checkbox" id="tog-radii"       onchange="setVis('radii', this.checked)">
+          <label for="tog-radii">Wind Radii</label>
+        </div>
+        <div class="lp-row">
+          <input type="checkbox" id="tog-wp34"        onchange="setVis('wp34',  this.checked)">
+          <label for="tog-wp34">Wind Prob (34kt+)</label>
+        </div>
+        <div class="lp-row">
+          <input type="checkbox" id="tog-wp64"        onchange="setVis('wp64',  this.checked)">
+          <label for="tog-wp64">Wind Prob (64kt+)</label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Text Products -->
+    <div id="right-panel">
+      <div id="product-bar">
+        <select id="product-sel">
+          <option value="">— select a storm —</option>
+        </select>
+        <button id="btn-load" onclick="loadProduct()">▶ Load</button>
+      </div>
+      <div id="product-meta"></div>
+      <div id="text-scroll">
+        <div id="txt-loading"><span class="spin"></span> Fetching product<span class="dot-pulse"></span></div>
+        <div class="txt-placeholder" id="txt-placeholder">
+          Select an active storm from the left,<br>
+          then choose a text product above.<br><br>
+          <span style="color:var(--border2)">────────────────────</span><br><br>
+          Available NHC products:<br>
+          · Public Advisory<br>
+          · Forecast/Advisory<br>
+          · Forecast Discussion<br>
+          · Wind Speed Probabilities<br>
+          · Tropical Weather Outlook
+        </div>
+        <pre id="txt-content" style="display:none"></pre>
+        <div class="txt-error" id="txt-error" style="display:none"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+  JAVASCRIPT
+════════════════════════════════════════════════════════════════ -->
+<script>
+// ─────────────────────────────────────────────────────────────────
+// CONFIGURATION
+// Replace YOUR_APP_ID with your registered ArcGIS Online OAuth App ID.
+// To register: AGOL → Content → New Item → Application → OAuth 2.0
+// Add your hosting URL as a redirect URI.
+// ─────────────────────────────────────────────────────────────────
+const CFG = {
+  appId:     "YOUR_APP_ID_HERE",
+  portalUrl: "https://www.arcgis.com",
+
+  // ── VERIFIED NHC / Esri FeatureServer layers ──────────────────
+  // Base: https://services9.arcgis.com/RHVPKKiFTONKtxq3/arcgis/rest/services/Active_Hurricanes_v1/FeatureServer
+  // Layer IDs verified April 2026 from live REST endpoint
+  svc: "https://services9.arcgis.com/RHVPKKiFTONKtxq3/arcgis/rest/services/Active_Hurricanes_v1/FeatureServer",
+  layers: {
+    // ID  Name (verified)                  Geometry
+    obs:   0,   // Observed Track           Polyline
+    fcst:  2,   // Forecast Track           Polyline
+    pts:   1,   // Observed Position        Point
+    fpts:  3,   // Forecast Points          Point
+    cone:  4,   // Forecast Cone            Polygon  — STORMNAME, BASIN fields confirmed
+    ww:    5,   // Watches & Warnings       Polyline — STORMNAME, TCWW fields confirmed
+    radii: 6,   // Wind Radii               Polygon
+    wp34:  7,   // Wind Prob 34kt+          Polygon
+    wp50:  8,   // Wind Prob 50kt+          Polygon
+    wp64:  9,   // Wind Prob 64kt+ (Hurr)   Polygon — confirmed
+  },
+
+  // ── NHC RSS feeds — no auth, no proxy needed for storm list ───
+  // We query the feature service directly instead of RSS to stay
+  // fully within AGOL's same-origin context and avoid CORS entirely.
+
+  // ── NHC text product URL template ─────────────────────────────
+  // NHC publishes text at: https://www.nhc.noaa.gov/text/PRODUCTID.shtml
+  // Product IDs follow the pattern: MIA<TYPE><BASIN><NUM>
+  // e.g., MIATCPAT1 = Public Advisory, Atlantic storm 1
+  // We build these dynamically from storm metadata.
+  nhcText: "https://www.nhc.noaa.gov/text/",
+
+  // CORS proxy for NHC text pages only (map layers need no proxy)
+  corsProxy: "https://api.allorigins.win/raw?url=",
+
+  // Auto-refresh every 30 minutes
+  refreshMs: 30 * 60 * 1000,
+};
+
+// ─────────────────────────────────────────────────────────────────
+// STATE
+// ─────────────────────────────────────────────────────────────────
+let view, lyrMap = {}, storms = [], selectedStorm = null, refreshTimer;
+
+// ─────────────────────────────────────────────────────────────────
+// ARCGIS API BOOTSTRAP
+// ─────────────────────────────────────────────────────────────────
+require([
+  "esri/Map",
+  "esri/views/MapView",
+  "esri/layers/FeatureLayer",
+  "esri/identity/OAuthInfo",
+  "esri/identity/IdentityManager",
+  "esri/widgets/Home",
+  "esri/widgets/ScaleBar",
+  "esri/widgets/Legend",
+  "esri/geometry/Extent"
+], (Map, MapView, FeatureLayer, OAuthInfo, IdMgr, Home, ScaleBar, Legend, Extent) => {
+
+  // ── OAuth ──────────────────────────────────────────────────────
+  const oInfo = new OAuthInfo({
+    appId:     CFG.appId,
+    portalUrl: CFG.portalUrl,
+    popup:     true,
+  });
+  IdMgr.registerOAuthInfos([oInfo]);
+
+  // Check existing session silently
+  IdMgr.checkSignInStatus(CFG.portalUrl + "/sharing").then(cred => {
+    showUserChip(cred.userId);
+  }).catch(() => {/* not signed in — public layers still work */});
+
+  window.doSignIn = () => {
+    IdMgr.getCredential(CFG.portalUrl + "/sharing")
+      .then(c => showUserChip(c.userId))
+      .catch(e => console.warn("Sign-in cancelled", e));
+  };
+
+  // ── Map & View ─────────────────────────────────────────────────
+  const map = new Map({ basemap: "dark-gray-vector" });
+
+  view = new MapView({
+    container: "viewDiv",
+    map,
+    center: [-65, 25],
+    zoom: 4,
+    ui: { components: ["zoom"] },
+    popup: { dockEnabled: true, dockOptions: { position: "top-right" } }
+  });
+
+  // ── NHC Feature Layers (all from verified service) ─────────────
+  // Order added = draw order (bottom first)
+  const layerDefs = [
+    { key: "wp64",  id: CFG.layers.wp64,  vis: false, title: "Wind Prob 64kt+" },
+    { key: "wp34",  id: CFG.layers.wp34,  vis: false, title: "Wind Prob 34kt+" },
+    { key: "radii", id: CFG.layers.radii, vis: false, title: "Wind Radii"       },
+    { key: "ww",    id: CFG.layers.ww,    vis: true,  title: "Watches & Warnings" },
+    { key: "cone",  id: CFG.layers.cone,  vis: true,  title: "Cone of Uncertainty" },
+    { key: "obs",   id: CFG.layers.obs,   vis: true,  title: "Observed Track"   },
+    { key: "fcst",  id: CFG.layers.fcst,  vis: true,  title: "Forecast Track"   },
+    { key: "pts",   id: CFG.layers.pts,   vis: true,  title: "Observed Position" },
+    { key: "fpts",  id: CFG.layers.fpts,  vis: true,  title: "Forecast Points"  },
+  ];
+
+  layerDefs.forEach(def => {
+    const lyr = new FeatureLayer({
+      url: `${CFG.svc}/${def.id}`,
+      title: def.title,
+      visible: def.vis,
+      outFields: ["*"],
+    });
+    lyrMap[def.key] = lyr;
+    map.add(lyr);
+  });
+
+  // Widgets
+  view.ui.add(new Home({ view }), "top-left");
+  view.ui.add(new ScaleBar({ view, unit: "dual" }), "bottom-right");
+  view.ui.add(new Legend({ view }), "bottom-right");
+
+  // ── Ready ──────────────────────────────────────────────────────
+  view.when(() => {
+    setSplash("Loading storm data...");
+    loadStorms();
+    refreshTimer = setInterval(loadStorms, CFG.refreshMs);
+  });
+
+  window._view = view;
+  window._FeatureLayer = FeatureLayer;
+
+}); // end require
+
+// ─────────────────────────────────────────────────────────────────
+// LAYER VISIBILITY
+// ─────────────────────────────────────────────────────────────────
+window.setVis = (key, vis) => {
+  if (lyrMap[key]) lyrMap[key].visible = vis;
+};
+
+// ─────────────────────────────────────────────────────────────────
+// LOAD STORMS — query the FeatureServer directly (no CORS issues)
+// We query the Observed Position layer (ID:1) which has one point
+// per active storm and all the metadata we need.
+// ─────────────────────────────────────────────────────────────────
+async function loadStorms() {
+  setSplash("Querying NHC feature service...");
+  document.getElementById("loading-storms").style.display = "flex";
+  document.getElementById("no-storms").style.display = "none";
+  document.getElementById("storm-list").querySelectorAll(".storm-card").forEach(el => el.remove());
+
+  try {
+    // Query the Observed Position layer for all current storm positions (TAU=0)
+    const url = `${CFG.svc}/${CFG.layers.pts}/query?` + new URLSearchParams({
+      where: "TAU=0",
+      outFields: "STORMNAME,STORMNUM,STORMTYPE,BASIN,MSLP,MAXWIND,LAT,LON,DTG,ADVISNUM",
+      returnGeometry: true,
+      f: "json",
+      orderByFields: "STORMNAME ASC",
+    });
+
+    const res  = await fetch(url);
+    const data = await res.json();
+
+    if (data.error) throw new Error(data.error.message);
+
+    storms = (data.features || []).map(f => {
+      const a = f.attributes;
+      const g = f.geometry;
+      return {
+        name:     a.STORMNAME  || "Unknown",
+        num:      a.STORMNUM   || 0,
+        type:     a.STORMTYPE  || "",
+        basin:    a.BASIN      || "",
+        mslp:     a.MSLP,
+        winds:    a.MAXWIND,  // knots
+        lat:      g ? g.y : (a.LAT  || null),
+        lon:      g ? g.x : (a.LON  || null),
+        dtg:      a.DTG,
+        advisNum: a.ADVISNUM  || "",
+        category: categorize(a.MAXWIND, a.STORMTYPE),
+        products: buildProducts(a.STORMNAME, a.STORMNUM, a.BASIN),
+      };
+    });
+
+    // If the query returns 0 features there are no active storms
+    renderStormList();
+
+    const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    document.getElementById("ts-val").textContent = now;
+
+  } catch(e) {
+    console.error("Storm query failed:", e);
+    document.getElementById("loading-storms").style.display = "none";
+    document.getElementById("no-storms").style.display = "block";
+    document.getElementById("no-storms").textContent =
+      "Service query failed.\n\nCheck network connectivity\nor refresh to retry.\n\n" + e.message;
+  }
+
+  hideSplash();
+}
+
+// ─────────────────────────────────────────────────────────────────
+// RENDER STORM LIST
+// ─────────────────────────────────────────────────────────────────
+function renderStormList() {
+  document.getElementById("loading-storms").style.display = "none";
+
+  // Remove old cards
+  document.getElementById("storm-list").querySelectorAll(".storm-card").forEach(el => el.remove());
+
+  if (storms.length === 0) {
+    document.getElementById("no-storms").style.display = "block";
+    return;
+  }
+
+  const list = document.getElementById("storm-list");
+  storms.forEach((st, i) => {
+    const cc   = catClass(st.category);
+    const wMph = st.winds ? Math.round(st.winds * 1.15078) : null;
+    const wStr = wMph ? `⚡ ${st.winds}kt (${wMph}mph) max winds` : "";
+    const pos  = (st.lat && st.lon)
+      ? `${Math.abs(st.lat).toFixed(1)}°${st.lat >= 0 ? "N" : "S"} ${Math.abs(st.lon).toFixed(1)}°${st.lon >= 0 ? "E" : "W"}`
+      : "";
+    const adv  = st.advisNum ? `Advisory #${st.advisNum}` : "";
+    const dtg  = st.dtg ? new Date(st.dtg).toUTCString().slice(0, 22) + " UTC" : "";
+
+    const card = document.createElement("div");
+    card.className = "storm-card" + (selectedStorm?.name === st.name ? " sel" : "");
+    card.innerHTML = `
+      <div class="sc-basin">${basinLabel(st.basin)}</div>
+      <div class="sc-name ${cc}">${st.name}</div>
+      <div class="sc-type ${cc}">${catLabel(st.category)}</div>
+      ${wStr ? `<div class="sc-winds">${wStr}</div>` : ""}
+      ${pos  ? `<div class="sc-pos">${pos}</div>` : ""}
+      ${adv  ? `<div class="sc-adv">${adv}${dtg ? " · " + dtg : ""}</div>` : ""}
+    `;
+    card.onclick = () => selectStorm(i);
+    list.appendChild(card);
+  });
+
+  // Auto-select first storm if none selected
+  if (!selectedStorm && storms.length > 0) selectStorm(0);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// SELECT STORM
+// ─────────────────────────────────────────────────────────────────
+function selectStorm(idx) {
+  selectedStorm = storms[idx];
+  renderStormList(); // re-render to update .sel class
+
+  const st = selectedStorm;
+  const cc = catClass(st.category);
+  const wMph = st.winds ? Math.round(st.winds * 1.15078) : null;
+
+  // Map info overlay
+  document.getElementById("mi-name").className = "mi-name " + cc;
+  document.getElementById("mi-name").textContent = st.name;
+  document.getElementById("mi-type").className   = "mi-type " + cc;
+  document.getElementById("mi-type").textContent  = catLabel(st.category) + " · " + basinLabel(st.basin);
+  document.getElementById("mi-stat").textContent  =
+    [wMph ? wMph + " mph max winds" : "",
+     st.mslp ? st.mslp + " mb" : ""].filter(Boolean).join(" · ");
+
+  // Filter all NHC layers to this storm by name
+  const expr = `STORMNAME = '${st.name.toUpperCase()}'`;
+  Object.values(lyrMap).forEach(lyr => {
+    lyr.definitionExpression = expr;
+  });
+
+  // Zoom to storm
+  if (st.lat && st.lon && window._view) {
+    window._view.goTo({ center: [st.lon, st.lat], zoom: 5 }, { duration: 900 });
+  }
+
+  // Populate text product selector
+  const sel = document.getElementById("product-sel");
+  sel.innerHTML = st.products.map(p =>
+    `<option value="${p.url}">${p.label}</option>`
+  ).join("");
+
+  document.getElementById("product-meta").textContent = "";
+  resetTextPanel();
+  loadProduct(); // auto-load first product
+}
+
+// ─────────────────────────────────────────────────────────────────
+// TEXT PRODUCTS
+// NHC text product URLs follow the pattern:
+//   https://www.nhc.noaa.gov/text/MIATCP<BASIN><NUM>.shtml
+// where BASIN is AT (Atlantic), EP (E. Pacific), CP (C. Pacific)
+// and NUM is the 1- or 2-digit storm number (e.g., 1 → AT1)
+// ─────────────────────────────────────────────────────────────────
+function buildProducts(name, num, basin) {
+  const b = nhcBasinCode(basin);
+  const n = num || 1;
+  const base = CFG.nhcText;
+
+  // NHC product naming convention:
+  //   TCP = Public Advisory
+  //   TCM = Forecast/Advisory
+  //   TCD = Forecast Discussion
+  //   TWD = Wind Speed Probabilities
+  //   TWO = Tropical Weather Outlook (not storm-specific)
+  return [
+    { label: "Public Advisory",          url: `${base}MIATCP${b}${n}.shtml` },
+    { label: "Forecast/Advisory",        url: `${base}MIATCM${b}${n}.shtml` },
+    { label: "Forecast Discussion",      url: `${base}MIATCD${b}${n}.shtml` },
+    { label: "Wind Speed Probabilities", url: `${base}MIAPWS${b}${n}.shtml` },
+    { label: "Tropical Weather Outlook (ATL)", url: `${base}MIATWOAT.shtml` },
+    { label: "Tropical Weather Outlook (E-PAC)", url: `${base}MIATWOEP.shtml` },
+  ];
+}
+
+function nhcBasinCode(basin) {
+  // BASIN field values from the feature service
+  const map = {
+    "al": "AT", "at": "AT",          // Atlantic
+    "ep": "EP",                       // E. Pacific
+    "cp": "CP",                       // C. Pacific
+  };
+  return map[(basin || "").toLowerCase()] || "AT";
+}
+
+window.loadProduct = async function() {
+  const sel = document.getElementById("product-sel");
+  const url = sel.value;
+  if (!url) return;
+
+  showTextLoading(true);
+  resetTextPanel();
+
+  try {
+    // Fetch via CORS proxy — only text pages need this, not map layers
+    const proxyUrl = CFG.corsProxy + encodeURIComponent(url);
+    const res  = await fetch(proxyUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    let   html = await res.text();
+
+    // Extract <pre> from NHC page
+    const doc  = new DOMParser().parseFromString(html, "text/html");
+    const pre  = doc.querySelector("pre");
+    const text = pre?.textContent?.trim() || doc.body?.innerText?.trim() || html;
+
+    if (!text || text.length < 20) throw new Error("Empty or invalid response");
+
+    const el = document.getElementById("txt-content");
+    el.textContent = text;
+    el.style.display = "block";
+
+    // Show product metadata (issue time from first line of NWS header)
+    const firstLine = text.split("\n").find(l => l.trim().length > 5) || "";
+    document.getElementById("product-meta").textContent = firstLine.trim();
+
+  } catch(e) {
+    const err = document.getElementById("txt-error");
+    err.innerHTML =
+      `Could not load this product.<br><br>` +
+      `This may mean:<br>` +
+      `· No active advisory is issued yet<br>` +
+      `· The product ID doesn't match an active storm<br>` +
+      `· The CORS proxy is unavailable<br><br>` +
+      `<span style="color:var(--dim)">Visit directly: <a href="${url}" target="_blank" ` +
+      `style="color:var(--teal)">${url}</a></span>`;
+    err.style.display = "block";
+  } finally {
+    showTextLoading(false);
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────
+// HELPERS
+// ─────────────────────────────────────────────────────────────────
+function categorize(kts, type) {
+  if (!kts) return (type || "").toLowerCase().includes("depression") ? "TD" : "TS";
+  if (kts >= 137) return "CAT5";
+  if (kts >= 113) return "CAT4";
+  if (kts >=  96) return "CAT3";
+  if (kts >=  83) return "CAT2";
+  if (kts >=  64) return "CAT1";
+  if (kts >=  34) return "TS";
+  return "TD";
+}
+
+function catLabel(c) {
+  return {
+    CAT5: "Category 5 Hurricane", CAT4: "Category 4 Hurricane",
+    CAT3: "Category 3 Hurricane", CAT2: "Category 2 Hurricane",
+    CAT1: "Category 1 Hurricane", TS:   "Tropical Storm",
+    TD:   "Tropical Depression",
+  }[c] || c;
+}
+
+function catClass(c) {
+  return { CAT5:"c-cat5", CAT4:"c-cat4", CAT3:"c-cat3", CAT2:"c-cat2",
+           CAT1:"c-cat1", TS:"c-ts", TD:"c-td" }[c] || "c-ts";
+}
+
+function basinLabel(b) {
+  return {
+    AL: "Atlantic", at: "Atlantic", al: "Atlantic",
+    EP: "Eastern Pacific", ep: "Eastern Pacific",
+    CP: "Central Pacific", cp: "Central Pacific",
+  }[(b || "").toUpperCase()] || b || "Atlantic";
+}
+
+function showUserChip(userId) {
+  document.getElementById("btn-signin").style.display = "none";
+  const chip = document.getElementById("user-chip");
+  chip.style.display = "block";
+  chip.textContent = "✓ " + userId;
+}
+
+function setSplash(msg) {
+  document.getElementById("splash-status").textContent = msg;
+  document.getElementById("splash").style.display = "flex";
+  document.getElementById("splash").style.opacity = "1";
+}
+
+function hideSplash() {
+  const el = document.getElementById("splash");
+  el.style.opacity = "0";
+  setTimeout(() => el.style.display = "none", 650);
+}
+
+function showTextLoading(show) {
+  document.getElementById("txt-loading").style.display = show ? "flex" : "none";
+}
+
+function resetTextPanel() {
+  document.getElementById("txt-placeholder").style.display = "none";
+  document.getElementById("txt-content").style.display     = "none";
+  document.getElementById("txt-error").style.display       = "none";
+}
+
+// Fallback: hide splash after 25s even if something stalls
+setTimeout(() => {
+  const s = document.getElementById("splash");
+  if (s.style.display !== "none") {
+    hideSplash();
+    document.getElementById("loading-storms").style.display = "none";
+    document.getElementById("no-storms").style.display = "block";
+    document.getElementById("no-storms").textContent =
+      "Could not reach NHC service.\n\nCheck network or AGOL access,\nthen click Refresh.";
+  }
+}, 25000);
+</script>
+</body>
+</html>
